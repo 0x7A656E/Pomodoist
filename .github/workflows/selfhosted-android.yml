@@ -9,7 +9,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -22,6 +22,7 @@ jobs:
         with:
           repository: Kabanya/Pomodoist
           ref: ${{ inputs.source_commit }}
+          persist-credentials: false
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -93,7 +94,7 @@ jobs:
           done
 
           if [ -z "$(find dist -name '*.apk' -print -quit)" ]; then
-            echo "APK not found in expected directories."
+            echo "APK not found."
             find . -type f -name '*.apk' -print
             exit 1
           fi
@@ -101,10 +102,19 @@ jobs:
           echo "APK files found:"
           ls -lh dist
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v7
-        with:
-          name: Pomodoist-Focuspunk-Android
-          path: dist/*.apk
-          if-no-files-found: error
-          retention-days: 30
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="android-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          SOURCE_SHA=$(git rev-parse HEAD)
+
+          gh release create "$TAG" dist/*.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Pomodoist Focuspunk Android ${GITHUB_RUN_NUMBER}" \
+            --notes "Self-hosted Android debug build. Server: https://todo.focuspunk.tech. Source: https://github.com/Kabanya/Pomodoist/tree/$SOURCE_SHA" \
+            --prerelease
+
+          echo "### APK download" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
