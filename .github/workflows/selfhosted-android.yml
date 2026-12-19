@@ -1,0 +1,83 @@
+name: Build Self-Hosted Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: "Commit SHA установленного сервера"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Pomodoist
+        uses: actions/checkout@v4
+        with:
+          repository: Kabanya/Pomodoist
+          ref: ${{ inputs.source_commit }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          cache: true
+
+      - name: Configure Flutter SDK
+        run: |
+          mkdir -p .fvm
+          SDK_PATH=$(dirname "$(dirname "$(realpath "$(command -v flutter)")")")
+          ln -sfn "$SDK_PATH" .fvm/flutter_sdk
+
+      - name: Configure self-hosted server
+        env:
+          ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          test -n "$ANON_KEY"
+          make setup-env
+
+          sed -i '/^SELFHOSTED__/d' .env.setup
+
+          cat >> .env.setup <<EOF
+          SELFHOSTED__POMODOIST_ENVIRONMENT=selfhosted
+          SELFHOSTED__WEB_APP_URL=https://todo.focuspunk.tech
+          SELFHOSTED__SUPABASE_URL=https://todo-api.focuspunk.tech
+          SELFHOSTED__SUPABASE_ANON_KEY=$ANON_KEY
+          SELFHOSTED__POMODOIST_REGISTRATION_URL=
+          SELFHOSTED__TURNSTILE_SITE_KEY=
+          SELFHOSTED__SENTRY_DSN=
+          SELFHOSTED__POMODOIST_BILLING_CHANNEL=stripe
+          EOF
+
+          make setup-flutter
+
+      - name: Build APK
+        run: |
+          RELEASE_SHA=$(git rev-parse HEAD)
+          cd apps/flutter
+
+          flutter build apk \
+            --debug \
+            --flavor production \
+            --target lib/main.dart \
+            --dart-define-from-file=../../.env.selfhosted \
+            --dart-define=POMODOIST_RELEASE="$RELEASE_SHA" \
+            --dart-define=POMODOIST_BILLING_CHANNEL=stripe
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pomodoist-Focuspunk-Android
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
