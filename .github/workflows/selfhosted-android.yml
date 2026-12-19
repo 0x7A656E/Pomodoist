@@ -39,14 +39,19 @@ jobs:
       - name: Configure Flutter SDK
         run: |
           mkdir -p .fvm
+
           SDK_PATH=$(dirname "$(dirname "$(realpath "$(command -v flutter)")")")
+
           ln -sfn "$SDK_PATH" .fvm/flutter_sdk
 
       - name: Configure self-hosted server
         env:
           ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          test -n "$ANON_KEY"
+          if [ -z "$ANON_KEY" ]; then
+            echo "ERROR: SUPABASE_ANON_KEY is empty."
+            exit 1
+          fi
 
           make setup-env
 
@@ -64,6 +69,56 @@ jobs:
           EOF
 
           make setup-flutter
+
+      - name: Verify server connection
+        env:
+          ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          echo "Checking Supabase API..."
+
+          curl --fail-with-body --silent --show-error \
+            --connect-timeout 15 \
+            --max-time 30 \
+            -H "apikey: $ANON_KEY" \
+            https://todo-api.focuspunk.tech/auth/v1/settings
+
+          echo ""
+          echo "Checking generated client configuration..."
+
+          CLIENT_KEY=$(.fvm/flutter_sdk/bin/dart \
+            tool/env_setup.dart value \
+            --env .env.selfhosted \
+            --key SUPABASE_ANON_KEY)
+
+          CLIENT_URL=$(.fvm/flutter_sdk/bin/dart \
+            tool/env_setup.dart value \
+            --env .env.selfhosted \
+            --key SUPABASE_URL)
+
+          CLIENT_ENV=$(.fvm/flutter_sdk/bin/dart \
+            tool/env_setup.dart value \
+            --env .env.selfhosted \
+            --key POMODOIST_ENVIRONMENT)
+
+          if [ "$CLIENT_KEY" != "$ANON_KEY" ]; then
+            echo "ERROR: Client API key does not match GitHub secret."
+            exit 1
+          fi
+
+          if [ "$CLIENT_URL" != "https://todo-api.focuspunk.tech" ]; then
+            echo "ERROR: Incorrect API URL."
+            exit 1
+          fi
+
+          if [ "$CLIENT_ENV" != "selfhosted" ]; then
+            echo "ERROR: Incorrect environment."
+            exit 1
+          fi
+
+          echo "API URL: $CLIENT_URL"
+          echo "Environment: $CLIENT_ENV"
+          echo "Server connection verified."
+          echo "Client API key verified."
 
       - name: Build APK
         run: |
@@ -94,7 +149,7 @@ jobs:
           done
 
           if [ -z "$(find dist -name '*.apk' -print -quit)" ]; then
-            echo "APK not found."
+            echo "ERROR: APK not found."
             find . -type f -name '*.apk' -print
             exit 1
           fi
